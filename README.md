@@ -90,10 +90,22 @@ The server exposes an [MCP (Model Context Protocol)](https://modelcontextprotoco
 | `sonos_sleep` | Set or cancel sleep timer |
 | `sonos_command` | Any action not covered above |
 
+### Authentication and CORS
+
+When `auth` is set in `settings.json`, `/mcp` requires the same basic auth credentials as the rest of the API. Pass them as an `Authorization` header from your MCP client (see below).
+
+`/mcp` sends no CORS headers by default, since MCP clients are not browsers. To let one browser origin call it, set `mcpCorsOrigin` (or `SONOS_MCP_CORS_ORIGIN`), e.g. `"mcpCorsOrigin": "https://example.com"`.
+
 ### Claude Code
 
 ```
 claude mcp add sonos --transport http http://localhost:5005/mcp
+```
+
+With basic auth enabled:
+
+```
+claude mcp add sonos --transport http http://localhost:5005/mcp --header "Authorization: Basic $(printf 'admin:password' | base64)"
 ```
 
 ### Claude Desktop
@@ -489,6 +501,7 @@ Docker example with env vars:
 | `SONOS_OPENAI_KEY` | `openaiKey` | OpenAI API key (for TTS) | |
 | `SONOS_GEMINI_KEY` | `geminiKey` | Google Gemini API key | |
 | `SONOS_HOUSEHOLD` | `household` | Sonos household ID (multi-account networks) | |
+| `SONOS_MCP_CORS_ORIGIN` | `mcpCorsOrigin` | Browser origin allowed to call `/mcp` (CORS) | none |
 
 The following nested settings cannot be set via `SONOS_*` env vars directly. Use `${ENV_VAR}` interpolation in `settings.json` instead:
 

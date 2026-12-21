@@ -2,6 +2,7 @@
 const http = require('http');
 const https = require('https');
 const fs = require('fs');
+const crypto = require('crypto');
 const auth = require('basic-auth');
 const SonosSystem = require('sonos-discovery');
 const logger = require('sonos-discovery/lib/helpers/logger');
@@ -15,14 +16,64 @@ const discovery = new SonosSystem(settings);
 const api = new SonosHttpAPI(discovery, settings);
 const mcpHandler = createMcpServer(api, discovery);
 
+// Refuse to start with credentials that are missing or still hold an unresolved
+// ${ENV_VAR} placeholder: either would make the password empty or guessable.
+if (settings.auth) {
+  const unusable = (value) => value === undefined || value === null || String(value) === '' || String(value).includes('${');
+  if (unusable(settings.auth.username) || unusable(settings.auth.password)) {
+    logger.error('settings.auth needs a username and password; check that their environment variables are set');
+    process.exit(1);
+  }
+}
+
+function isAuthorized(req) {
+  if (!settings.auth) {
+    return true;
+  }
+  const credentials = auth(req);
+  if (!credentials) {
+    return false;
+  }
+  // Evaluate both comparisons so a wrong username takes as long as a wrong password
+  const nameOk = safeEqual(credentials.name, settings.auth.username);
+  const passOk = safeEqual(credentials.pass, settings.auth.password);
+  return nameOk && passOk;
+}
+
+function safeEqual(given, expected) {
+  if (given === undefined || given === null || expected === undefined || expected === null) {
+    return false;
+  }
+  // Hash both sides so timingSafeEqual gets equal-length buffers and the length is not leaked
+  const a = crypto.createHash('sha256').update(String(given)).digest();
+  const b = crypto.createHash('sha256').update(String(expected)).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+function denyAccess(res) {
+  res.statusCode = 401;
+  res.setHeader('WWW-Authenticate', 'Basic realm="Access Denied"');
+  res.end('Access denied');
+}
+
 var requestHandler = function (req, res) {
   // MCP endpoint must be handled before serve-static consumes the request body
   if (req.url === '/mcp') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Mcp-Session-Id');
+    // MCP clients are not browsers, so no CORS by default. Set mcpCorsOrigin
+    // (SONOS_MCP_CORS_ORIGIN) to allow one browser origin.
+    if (settings.mcpCorsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', settings.mcpCorsOrigin);
+      res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version');
+    }
+    // Preflights carry no credentials; answer them before the auth check
     if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
       res.end();
+      return;
+    }
+    if (!isAuthorized(req)) {
+      denyAccess(res);
       return;
     }
     mcpHandler(req, res);
@@ -38,15 +89,9 @@ var requestHandler = function (req, res) {
       //  return;
       //}
 
-      if (settings.auth) {
-        var credentials = auth(req);
-
-        if (!credentials || credentials.name !== settings.auth.username || credentials.pass !== settings.auth.password) {
-          res.statusCode = 401;
-          res.setHeader('WWW-Authenticate', 'Basic realm="Access Denied"');
-          res.end('Access denied');
-          return;
-        }
+      if (!isAuthorized(req)) {
+        denyAccess(res);
+        return;
       }
 
       // Enable CORS requests
