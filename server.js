@@ -15,14 +15,39 @@ const discovery = new SonosSystem(settings);
 const api = new SonosHttpAPI(discovery, settings);
 const mcpHandler = createMcpServer(api, discovery);
 
+function isAuthorized(req) {
+  if (!settings.auth) {
+    return true;
+  }
+  const credentials = auth(req);
+  return !!credentials && credentials.name === settings.auth.username && credentials.pass === settings.auth.password;
+}
+
+function denyAccess(res) {
+  res.statusCode = 401;
+  res.setHeader('WWW-Authenticate', 'Basic realm="Access Denied"');
+  res.end('Access denied');
+}
+
 var requestHandler = function (req, res) {
   // MCP endpoint must be handled before serve-static consumes the request body
   if (req.url === '/mcp') {
-    res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Accept, Mcp-Session-Id');
+    // MCP clients are not browsers, so no CORS by default. Set mcpCorsOrigin
+    // (SONOS_MCP_CORS_ORIGIN) to allow one browser origin.
+    if (settings.mcpCorsOrigin) {
+      res.setHeader('Access-Control-Allow-Origin', settings.mcpCorsOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, GET, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version');
+    }
+    // Preflights carry no credentials; answer them before the auth check
     if (req.method === 'OPTIONS') {
+      res.statusCode = 204;
       res.end();
+      return;
+    }
+    if (!isAuthorized(req)) {
+      denyAccess(res);
       return;
     }
     mcpHandler(req, res);
@@ -38,15 +63,9 @@ var requestHandler = function (req, res) {
       //  return;
       //}
 
-      if (settings.auth) {
-        var credentials = auth(req);
-
-        if (!credentials || credentials.name !== settings.auth.username || credentials.pass !== settings.auth.password) {
-          res.statusCode = 401;
-          res.setHeader('WWW-Authenticate', 'Basic realm="Access Denied"');
-          res.end('Access denied');
-          return;
-        }
+      if (!isAuthorized(req)) {
+        denyAccess(res);
+        return;
       }
 
       // Enable CORS requests

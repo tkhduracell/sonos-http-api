@@ -81,7 +81,7 @@ Added a Model Context Protocol (MCP) server endpoint to the existing HTTP server
 ### HTTP Server Integration (server.js)
 - Imported and initialized `createMcpServer(api, discovery)` at startup
 - MCP endpoint must be routed **before** `serve-static` middleware to preserve request body
-- Added `/mcp` handler with proper CORS headers and OPTIONS support
+- Added `/mcp` handler with OPTIONS support; it enforces `settings.auth` basic auth like the rest of the API and sends CORS headers only when `mcpCorsOrigin` is set
 - Stateless request/response model: each POST creates new transport & server, cleans up on close
 
 ### Public Dispatch Method (lib/sonos-http-api.js)
